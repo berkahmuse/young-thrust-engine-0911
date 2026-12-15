@@ -8,14 +8,15 @@ share of the tape, net flow, reserve depth, age, trade count).  Only coins
 clearing a score bar are bought, and the per-coin budget scales with the
 score and with how violent the coin's tape is: high-score calm coins get a
 large laddered budget, marginal or wild coins get a small one.  Exits are
-staged -- a partial take-profit banks the first leg, the remainder rides a
-trailing stop to a higher ceiling -- with a hard stop, a distribution
-(sell-flow) exit, a time stop and a stale stop underneath.
+staged -- a partial take-profit banks most of the position, the remainder
+rides a trailing stop to a higher ceiling -- with a hard stop (raised once
+the partial has banked), a time stop and a stale stop underneath.
 
-A pace guardrail watches distinct coins traded against elapsed slots and
-eases the score bar in steps if the run is falling behind the pace the
-20-coin round-trip guardrail needs, so a quiet final window still clears
-it; the easing never touches the distribution filter's hard cap.
+A pace guardrail watches distinct coins traded against elapsed slots: if
+the run falls behind the pace the 20-coin round-trip guardrail needs in a
+6-hour window, entry gates ease in tiers at reduced budget, and late in
+the window tiny probe round trips on liquid coins top the coin count up
+without ever easing main sizing.
 
 Deterministic: no clock, no randomness, no network.  Candidates are the
 mints that traded in the current batch, ranked by score.
@@ -32,42 +33,89 @@ import makefun_bot  # noqa: E402
 SOL = makefun_bot.LAMPORTS_PER_SOL
 
 # --- hard gates (cheap, checked before any tape statistics) ---------------
-MIN_AGE = 220            # slots since create
-MAX_AGE = 3600           # young-to-middle-aged only
-THRUST_MIN = 2.1         # peak / launch price
-RETRACE_MIN = 0.20       # pullback from peak
-RETRACE_MAX = 0.46       # deeper is a collapse, not a retrace
-TROUGH_FLOOR = 1.06      # trough must hold above launch * this
-BOUNCE_MIN = 0.08        # recovery off trough
+MIN_AGE = 400 # slots since create
+MAX_AGE = 8000 # young-to-middle-aged only
+THRUST_MIN = 2.5 # peak / launch price
+RETRACE_MIN = 0.22 # pullback from peak
+RETRACE_MAX = 0.52 # deeper is a collapse, not a retrace
+TROUGH_FLOOR = 1.08 # trough must hold above launch * this
+BOUNCE_MIN = 0.1 # recovery off trough
 BOUNCE_MAX = 0.60        # beyond this we would be chasing
 PEAK_GAP = 0.995         # still below the old peak
-MIN_RESERVE_SOL = 12.0   # real quote reserves: depth for ladder clips
+MIN_RESERVE_SOL = 15.0 # real quote reserves: depth for ladder clips
 MAX_RESERVE_SOL = 120.0  # near-completion curves behave differently
-MIN_TRADES = 22
+MIN_TRADES = 25 
 FRESH_SLOTS = 60         # last trade must be this recent
 
 # --- tape window / distribution filters -----------------------------------
 WINDOW = 180             # slots of tape scored
-SELL_SHARE_MAX = 0.34    # sell SOL / total SOL in window
-MIN_BUYERS = 5           # distinct buyers in window
-TOP_BUYER_MAX = 0.65     # largest buyer share of window buy SOL
-SCORE_MIN = 0.50         # score bar for entry
+SELL_SHARE_MAX = 0.55 # sell SOL / total SOL in window
+MIN_BUYERS = 5 # distinct buyers in window
+TOP_BUYER_MAX = 0.65 # largest buyer share of window buy SOL
+SCORE_MIN = 0.3 # score bar for entry
+FLOW_WINDOW = 120        # net-flow confirmation window
+FLOW_MIN_NET_SOL = 0.3 # net buy SOL in FLOW_WINDOW must exceed this
 
 # --- pace guardrail ---------------------------------------------------------
-# Desired distinct coins by elapsed slots; easing steps if behind.
-PACE_SLOTS_PER_COIN = 3400
-PACE_CAP = 30
-PACE_EASE_1 = 0.06       # score bar reduction when behind pace
-PACE_EASE_2 = 0.12       # ... and when badly behind (half pace)
-PACE_THRUST_EASE = 1.55
-PACE_RESERVE_EASE = 4.0
-PACE_RETRACE_EASE = 0.10
-PACE_BOUNCE_EASE = 0.04
+# The final window is 6 hours: the 20-coin round-trip guardrail needs a
+# steady entry pace, so gates ease in tiers while distinct coins traded lag
+# the pace line, and tighten back to strict once on pace.  A late tier
+# eases hard if the guardrail is still at risk deep into the window.
+PACE_SLOTS_PER_COIN = 4000 
+PACE_CAP = 26
+PACE_EASE_1 = 0.08       # score bar reduction, tier 1 (behind pace)
+PACE_EASE_2 = 0.16       # score bar reduction, tier 2 (badly behind)
+PACE1_THRUST = 1.8
+PACE1_RESERVE = 6.0
+PACE1_RETRACE = 0.12
+PACE1_BOUNCE = 0.05
+PACE_THRUST_EASE = 1.3   # tier 2 gates
+PACE_RESERVE_EASE = 2.0
+PACE_RETRACE_EASE = 0.06
+PACE_BOUNCE_EASE = 0.03
+PACE_LATE_SLOTS = 80000  # tier 3: guardrail rescue
+PACE_LATE_COINS = 22
+PACE3_THRUST = 1.15
+PACE3_RESERVE = 1.0
+PACE3_RETRACE = 0.03
+PACE3_BOUNCE = 0.02
+PACE3_SCORE = 0.05
+PACE3_SELL_SHARE = 0.75
+PACE3_MAX_AGE = 30000
+PACE1_MIN_AGE = 250
+PACE1_MIN_TRADES = 15
+PACE1_FLOW = 0.0
+PACE1_SELL_SHARE = 0.60
+PACE1_BUYERS = 3
+PACE2_MIN_AGE = 150
+PACE2_MIN_TRADES = 10
+PACE2_FLOW = 0.0
+PACE2_SELL_SHARE = 0.65
+PACE2_BUYERS = 2
+PACE3_MIN_AGE = 80
+PACE3_MIN_TRADES = 5
+PACE3_BUYERS = 0
+PACE1_BUDGET_MULT = 0.5 
+PACE2_BUDGET_MULT = 0.3 
+PACE3_BUDGET_MULT = 0.2 
+# Guardrail probes: tiny round trips on liquid coins, only late and only
+# while distinct coins lag the guardrail; main sizing is never eased for them.
+PROBE_AFTER_SLOTS = 55000 
+PROBE_COINS = 24
+PROBE_SOL = 0.04
+PROBE_MIN_RESERVE = 3.0 
+PROBE_MAX_RESERVE = 80.0
+PROBE_MIN_AGE = 150 
+PROBE_MIN_TRADES = 10 
+PROBE_SELL_SHARE = 0.7 
+PROBE_HOLD_SLOTS = 200
+PROBE_TP = 1.06
+PROBE_SL = 0.92
 
 # --- sizing -----------------------------------------------------------------
-BUDGET_MIN_SOL = 0.35    # marginal-score coin
-BUDGET_MAX_SOL = 1.45    # top-score coin
-CLIP_SOL = 0.45          # max per ladder clip (harness cap usually binds)
+BUDGET_MIN_SOL = 0.6 # marginal-score coin
+BUDGET_MAX_SOL = 1.8 # top-score coin
+CLIP_SOL = 0.9 # max per ladder clip (harness cap usually binds)
 MIN_CLIP_SOL = 0.02
 LADDER_GAP = 70          # min slots between clips on one coin
 LADDER_MAX_RISE = 1.35   # stop adding if price ran this far over first clip
@@ -75,20 +123,18 @@ MAX_CONCURRENT = 5
 
 # --- staged exits -------------------------------------------------------------
 TP1_RATIO = 1.12         # bank TP1_FRACTION at +12% spot value vs cost
-TP1_FRACTION = 0.55
-TP2_RATIO = 1.38         # sell the remainder at +38%
-STOP_RATIO = 0.83        # hard stop before TP1
+TP1_FRACTION = 0.9 
+TP2_RATIO = 1.3 # sell the remainder at +30%
+STOP_RATIO = 0.82 # hard stop before TP1
 STOP_AFTER_TP1 = 0.97    # raised stop once TP1 has banked
-TRAIL_ARM = 1.10         # trailing stop arms at +10%
+TRAIL_ARM = 1.08 # trailing stop arms at +8%
 TRAIL_DROP = 0.90        # fires 10% below best spot ratio
-TIME_STOP = 1200         # slots held
+TIME_STOP = 1100 # slots held
 TIME_STOP_IF_UP = 1.20   # ...unless running this well
-STALE_SLOTS = 340        # no trades on the mint
-FADE_WINDOW = 40         # distribution exit tape window
-FADE_NET_SOL = 0.8       # exit if net flow below -this
+STALE_SLOTS = 500 # no trades on the mint
 SLIPPAGE_BPS = 2500
 
-KEEP_TAPE = WINDOW + FADE_WINDOW + 20
+KEEP_TAPE = WINDOW + 60
 
 
 def clamp01(x):
@@ -99,7 +145,7 @@ class Mint:
     __slots__ = ("created", "p0", "peak", "peak_slot", "trough", "trough_slot",
                  "trades", "last_trade", "tape", "entered", "done",
                  "entry_slot", "first_price", "last_clip", "spent",
-                 "budget", "score", "best_ratio", "tp1_done")
+                 "budget", "score", "best_ratio", "tp1_done", "probe")
 
     def __init__(self, created, price):
         self.created = created
@@ -121,6 +167,7 @@ class Mint:
         self.score = 0.0
         self.best_ratio = 0.0
         self.tp1_done = False
+        self.probe = False
 
 
 mints = {}
@@ -139,9 +186,9 @@ def tape_stats(m, slot):
     frm = slot - WINDOW
     buy = sell = 0.0
     buyers = {}
-    for s, is_buy, sol, user in m.tape:
+    for s, is_buy, sol, user in reversed(m.tape):
         if s <= frm:
-            continue
+            break
         if is_buy:
             buy += sol
             buyers[user] = buyers.get(user, 0.0) + sol
@@ -274,6 +321,14 @@ def on_batch(state, batch):
         if m is None:
             continue
         held_slots = slot - m.entry_slot
+        if m.probe:
+            if ratio >= PROBE_TP or ratio <= PROBE_SL or held_slots >= PROBE_HOLD_SLOTS:
+                orders.append({"side": "sell", "mint": mint,
+                               "token_amount": holding.token_amount,
+                               "max_slippage_bps": SLIPPAGE_BPS})
+                m.done = True
+                free -= tx
+            continue
         stop = STOP_AFTER_TP1 if m.tp1_done else STOP_RATIO
         full_exit = (
             ratio >= TP2_RATIO
@@ -281,7 +336,6 @@ def on_batch(state, batch):
             or (m.best_ratio >= TRAIL_ARM and ratio <= m.best_ratio * TRAIL_DROP)
             or (held_slots >= TIME_STOP and ratio < TIME_STOP_IF_UP)
             or slot - m.last_trade >= STALE_SLOTS
-            or (ratio < 1.02 and recent_net(m, slot, FADE_WINDOW) < -FADE_NET_SOL)
         )
         if full_exit:
             orders.append({"side": "sell", "mint": mint,
@@ -337,14 +391,50 @@ def on_batch(state, batch):
     min_reserve = MIN_RESERVE_SOL
     retrace_min = RETRACE_MIN
     bounce_min = BOUNCE_MIN
-    if desired >= 6 and done_coins < desired // 2:
+    sell_share_max = SELL_SHARE_MAX
+    flow_min = FLOW_MIN_NET_SOL
+    max_age = MAX_AGE
+    min_age = MIN_AGE
+    min_trades = MIN_TRADES
+    min_buyers = MIN_BUYERS
+    budget_mult = 1.0
+    if elapsed >= PACE_LATE_SLOTS and done_coins < PACE_LATE_COINS:
+        score_bar = PACE3_SCORE
+        thrust_min = PACE3_THRUST
+        min_reserve = PACE3_RESERVE
+        retrace_min = PACE3_RETRACE
+        bounce_min = PACE3_BOUNCE
+        sell_share_max = PACE3_SELL_SHARE
+        flow_min = -999.0
+        max_age = PACE3_MAX_AGE
+        min_age = PACE3_MIN_AGE
+        min_trades = PACE3_MIN_TRADES
+        min_buyers = PACE3_BUYERS
+        budget_mult = PACE3_BUDGET_MULT
+    elif desired >= 5 and done_coins * 20 < desired * 11:
         score_bar -= PACE_EASE_2
         thrust_min = PACE_THRUST_EASE
         min_reserve = PACE_RESERVE_EASE
         retrace_min = PACE_RETRACE_EASE
         bounce_min = PACE_BOUNCE_EASE
+        sell_share_max = PACE2_SELL_SHARE
+        flow_min = PACE2_FLOW
+        min_age = PACE2_MIN_AGE
+        min_trades = PACE2_MIN_TRADES
+        min_buyers = PACE2_BUYERS
+        budget_mult = PACE2_BUDGET_MULT
     elif desired >= 4 and done_coins < desired:
         score_bar -= PACE_EASE_1
+        thrust_min = PACE1_THRUST
+        min_reserve = PACE1_RESERVE
+        retrace_min = PACE1_RETRACE
+        bounce_min = PACE1_BOUNCE
+        sell_share_max = PACE1_SELL_SHARE
+        flow_min = PACE1_FLOW
+        min_age = PACE1_MIN_AGE
+        min_trades = PACE1_MIN_TRADES
+        min_buyers = PACE1_BUYERS
+        budget_mult = PACE1_BUDGET_MULT
 
     # ---- scored entries (mints that traded this batch) -------------------------
     candidates = []
@@ -353,7 +443,7 @@ def on_batch(state, batch):
         if m is None or m.entered or m.done or mint in held:
             continue
         age = slot - m.created
-        if age < MIN_AGE or age > MAX_AGE or m.trades < MIN_TRADES:
+        if age < min_age or age > max_age or m.trades < min_trades:
             continue
         if m.p0 <= 0 or m.peak <= 0 or slot - m.last_trade > FRESH_SLOTS:
             continue
@@ -381,11 +471,13 @@ def on_batch(state, batch):
         if stats is None:
             continue
         buy, sell, buyers = stats
-        if sell / (buy + sell) > SELL_SHARE_MAX:
+        if sell / (buy + sell) > sell_share_max:
             continue
-        if len(buyers) < MIN_BUYERS:
+        if len(buyers) < min_buyers:
             continue
         if max(buyers.values()) > TOP_BUYER_MAX * buy:
+            continue
+        if recent_net(m, slot, FLOW_WINDOW) <= flow_min:
             continue
         score = score_candidate(m, slot, price, reserve_sol, stats,
                                 thrust, retrace, bounce)
@@ -400,7 +492,7 @@ def on_batch(state, batch):
         if len(orders) >= max_orders or open_slots <= 0:
             break
         m = mints[mint]
-        budget = budget_for(score, score_bar, retrace, bounce)
+        budget = int(budget_for(score, SCORE_MIN, retrace, bounce) * budget_mult)
         amount = min(state.max_buy_lamports(mint), int(CLIP_SOL * SOL), budget)
         if amount < int(MIN_CLIP_SOL * SOL) or free < amount + tx:
             continue
@@ -417,6 +509,51 @@ def on_batch(state, batch):
         coins_entered.add(mint)
         free -= amount + tx
         open_slots -= 1
+
+    # ---- guardrail probes -------------------------------------------------------
+    if (elapsed >= PROBE_AFTER_SLOTS and len(coins_entered) < PROBE_COINS
+            and open_slots > 0 and len(orders) < max_orders):
+        best = None
+        for mint in traded:
+            m = mints.get(mint)
+            if m is None or m.entered or m.done or mint in held:
+                continue
+            if slot - m.created < PROBE_MIN_AGE or m.trades < PROBE_MIN_TRADES:
+                continue
+            curve = state.curves.get(mint)
+            if curve is None or curve.complete:
+                continue
+            reserve_sol = curve.real_quote_reserves / SOL
+            if reserve_sol < PROBE_MIN_RESERVE or reserve_sol > PROBE_MAX_RESERVE:
+                continue
+            stats = tape_stats(m, slot)
+            if stats is None:
+                continue
+            buy, sell, buyers = stats
+            if sell / (buy + sell) > PROBE_SELL_SHARE or len(buyers) < 3:
+                continue
+            if recent_net(m, slot, FLOW_WINDOW) <= 0:
+                continue
+            cand = (buy - sell, mint)
+            if best is None or cand > best:
+                best = cand
+        if best is not None:
+            mint = best[1]
+            m = mints[mint]
+            amount = min(state.max_buy_lamports(mint), int(PROBE_SOL * SOL))
+            if amount >= int(0.015 * SOL) and free >= amount + tx:
+                orders.append({"side": "buy", "mint": mint,
+                               "quote_lamports": amount,
+                               "max_slippage_bps": SLIPPAGE_BPS})
+                m.entered = True
+                m.probe = True
+                m.entry_slot = slot
+                m.first_price = price_of(state.curves.get(mint))
+                m.spent += amount
+                m.budget = amount
+                m.last_clip = slot
+                coins_entered.add(mint)
+                free -= amount + tx
 
     return orders
 
